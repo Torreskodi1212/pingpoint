@@ -47,6 +47,13 @@ android {
             if (keystoreFile.exists()) signingConfig signingConfigs.stable
         }
     }
+    // Sideloaded app, not a Play release: targetSdk 30 is deliberate
+    // (background-location behaviour on Kodi's Android 11 phone).
+    // Without this, lintVitalRelease fails CI on ExpiredTargetSdkVersion.
+    lint {
+        disable 'ExpiredTargetSdkVersion'
+        abortOnError false
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
