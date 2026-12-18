@@ -1,0 +1,13 @@
+buildscript {
+    ext.kotlin_version = '1.8.10'
+    repositories { google(); mavenCentral() }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:7.4.2'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+    }
+}
+// NOTE: do NOT add an allprojects repositories block here — settings.gradle
+// sets repositoriesMode FAIL_ON_PROJECT_REPOS, and Gradle rejects any
+// project repository (run #2 failed on exactly this, 2026-11-18).
+// All repositories live in settings.gradle's dependencyResolutionManagement.
+task clean(type: Delete) { delete rootProject.buildDir }
