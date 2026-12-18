@@ -63,7 +63,7 @@ class ShareService : Service(), LocationListener {
                     .put("readHash", RelayCrypto.sha256Hex(d.readToken))
                     .put("writeHash", RelayCrypto.sha256Hex(writeToken))
                     .put("deleteHash", RelayCrypto.sha256Hex(deleteToken))
-                    .put("ttlSec", ttlSec).put("intervalSec", 15)
+                    .put("ttlSec", ttlSec).put("intervalSec", 10)
                 if (!running || gen != generation) return@Thread // stopped during startup
                 val (status, json) = http("POST", "$server/v2/rooms", null, body.toString())
                 if (status !in 200..299) throw IllegalStateException(json.optString("e", "relay $status"))
@@ -76,7 +76,7 @@ class ShareService : Service(), LocationListener {
                 handler.post {
                     startLocation()
                     updateNotification()
-                    handler.postDelayed(publishLoop, 15000)
+                    handler.postDelayed(publishLoop, 10000)
                 }
             } catch (e: Exception) {
                 handler.post {
@@ -96,7 +96,7 @@ class ShareService : Service(), LocationListener {
                 stopSharing(erase = false); return
             }
             publish()
-            handler.postDelayed(this, 15000) // fixed cadence, moved or not
+            handler.postDelayed(this, 10000) // fixed 10s cadence, moved or not
         }
     }
 
@@ -135,7 +135,8 @@ class ShareService : Service(), LocationListener {
                         label, loc.time, seq, precision,
                         if (exact && loc.hasAltitude()) loc.altitude else null,
                         if (exact && loc.hasSpeed()) loc.speed.toDouble() else null,
-                        if (exact && loc.hasBearing()) loc.bearing.toDouble() else null))
+                        if (exact && loc.hasBearing()) loc.bearing.toDouble() else null,
+                        batteryPct()))
                 }
                 val body = JSONObject().put("v", 2).put("seq", wire.seq)
                     .put("salt", wire.salt).put("sentAtBucket", wire.sentAtBucket)
@@ -150,6 +151,12 @@ class ShareService : Service(), LocationListener {
             } catch (e: Exception) { /* next cadence retries */ }
         }.start()
     }
+
+    private fun batteryPct(): Int? = try {
+        val bm = getSystemService(BatteryManager::class.java)
+        bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            .takeIf { it in 0..100 }
+    } catch (e: Exception) { null }
 
     private fun extend() {
         val d = derived ?: return

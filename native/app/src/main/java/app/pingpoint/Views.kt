@@ -12,6 +12,7 @@ class RadarView(context: Context) : View(context) {
     var target: Pair<Double, Double>? = null
     var other: Pair<Double, Double>? = null
     var trail: List<GeoMath.Fix> = emptyList()
+    var otherTrail: List<GeoMath.Fix> = emptyList()
     var compassDeg: Double? = null
 
     private val bg = Paint().apply { color = Color.parseColor("#161b22"); style = Paint.Style.FILL }
@@ -25,6 +26,8 @@ class RadarView(context: Context) : View(context) {
         this.color = Color.parseColor(color); style = Paint.Style.FILL; isAntiAlias = true }
     private val line = Paint().apply {
         color = Color.parseColor("#58a6ff"); style = Paint.Style.STROKE; strokeWidth = 4f; isAntiAlias = true }
+    private val otherLine = Paint().apply {
+        color = Color.parseColor("#f0883e"); style = Paint.Style.STROKE; strokeWidth = 5f; isAntiAlias = true }
     private val guide = Paint().apply {
         color = Color.parseColor("#e3b341"); style = Paint.Style.STROKE; strokeWidth = 3f
         pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f); isAntiAlias = true }
@@ -55,6 +58,7 @@ class RadarView(context: Context) : View(context) {
         target?.let { range = max(range, GeoMath.haversineM(m.lat, m.lng, it.first, it.second)) }
         other?.let { range = max(range, GeoMath.haversineM(m.lat, m.lng, it.first, it.second)) }
         trail.forEach { range = max(range, GeoMath.haversineM(m.lat, m.lng, it.lat, it.lng)) }
+        otherTrail.forEach { range = max(range, GeoMath.haversineM(m.lat, m.lng, it.lat, it.lng)) }
         range *= 1.15
         fun project(lat: Double, lng: Double): Pair<Float, Float> {
             val (ex, ey) = GeoMath.toENU(lat, lng, m.lat, m.lng)
@@ -68,6 +72,20 @@ class RadarView(context: Context) : View(context) {
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             canvas.drawPath(path, line)
+        }
+        // watched phone's trail (orange), kept on this phone only
+        if (otherTrail.size > 1) {
+            val path = Path()
+            otherTrail.forEachIndexed { i, pt ->
+                val (x, y) = project(pt.lat, pt.lng)
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            canvas.drawPath(path, otherLine)
+            otherTrail.forEach { pt ->
+                val (x, y) = project(pt.lat, pt.lng)
+                canvas.drawCircle(x, y, 6f, dot("#f0883e"))
+                canvas.drawCircle(x, y, 6f, border)
+            }
         }
         // accuracy circle
         val accPx = (m.acc / range * radius).toFloat().coerceAtLeast(6f)
@@ -89,7 +107,8 @@ class RadarView(context: Context) : View(context) {
         }
         other?.let {
             val (x, y) = project(it.first, it.second)
-            canvas.drawCircle(x, y, 16f, dot("#1f6feb"))
+            canvas.drawCircle(x, y, 16f, dot("#f0883e"))
+            canvas.drawCircle(x, y, 16f, border)
             canvas.drawText("them", x - 34f, y - 24f, text)
         }
         canvas.drawCircle(cx, cy, 14f, dot("#2e7d32"))

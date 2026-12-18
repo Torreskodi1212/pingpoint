@@ -29,7 +29,9 @@ object GeoMath {
         else "%.2f km (%.2f mi)".format(m / 1000, m / 1609.34)
 
     data class Fix(val lat: Double, val lng: Double, val acc: Double, val at: Long = 0,
-                   val alt: Double? = null, val speed: Float? = null)
+                   val alt: Double? = null, val speed: Float? = null,
+                   val heading: Double? = null, val battery: Int? = null,
+                   val seq: Long = 0)
 
     /** Accuracy-weighted average of several fixes, honest error radius. */
     fun combineFixes(fixes: List<Fix>): Fix? {
@@ -163,6 +165,86 @@ object GeoMath {
         val dest = destinationPoint(lat, lng, headingDeg, dist)
         val acc = (baseAccM + dist * 0.15 + elapsedSec * 2).roundToInt()
         return Triple(dest.first, dest.second, acc)
+    }
+
+    data class TrackStats(
+        val points: Int, val distanceM: Double, val durationSec: Double,
+        val avgSpeedMps: Double, val currentSpeedMps: Double?,
+        val maxSpeedMps: Double, val headingDeg: Double?, val moving: Boolean,
+        val excludedJumps: Int, val distanceToReferenceM: Double?,
+        val bearingToReferenceDeg: Double?, val closingSpeedMps: Double?,
+        val etaSec: Double?
+    )
+
+    /** Append a watched-phone point, rejecting duplicates/out-of-order fixes. */
+    fun appendTrackPoint(points: MutableList<Fix>, point: Fix, maxPoints: Int = 2000): Boolean {
+        if (!point.lat.isFinite() || !point.lng.isFinite() ||
+            point.lat !in -90.0..90.0 || point.lng !in -180.0..180.0 || point.at <= 0) return false
+        val prev = points.lastOrNull()
+        if (prev != null) {
+            if (point.seq > 0 && prev.seq > 0 && point.seq <= prev.seq) return false
+            if (point.at <= prev.at) return false
+        }
+        points.add(point)
+        while (points.size > maxPoints) points.removeAt(0)
+        return true
+    }
+
+    /** Trail stats with stationary-jitter and impossible-jump filtering. */
+    fun trackStats(points: List<Fix>, refLat: Double? = null, refLng: Double? = null): TrackStats {
+        if (points.isEmpty()) return TrackStats(0, 0.0, 0.0, 0.0, null, 0.0, null,
+            false, 0, null, null, null, null)
+        val last = points.last()
+        val duration = max(0.0, (last.at - points.first().at) / 1000.0)
+        var distance = 0.0; var maxSpeed = 0.0; var jumps = 0
+        var lastSegmentSpeed: Double? = null; var lastSegmentHeading: Double? = null
+        for (i in 1 until points.size) {
+            val a = points[i - 1]; val b = points[i]
+            val dt = (b.at - a.at) / 1000.0
+            if (dt <= 0) continue
+            val d = haversineM(a.lat, a.lng, b.lat, b.lng)
+            val jitter = max(5.0, min(50.0, (a.acc + b.acc) * 0.5))
+            if (d > 70 * dt + a.acc + b.acc + 100) { jumps++; continue }
+            if (d > jitter) distance += d
+            val segSpeed = d / dt
+            if (segSpeed <= 70) {
+                lastSegmentSpeed = segSpeed
+                maxSpeed = max(maxSpeed, segSpeed)
+                if (d > jitter) lastSegmentHeading = bearingDeg(a.lat, a.lng, b.lat, b.lng)
+            }
+        }
+        val current = last.speed?.toDouble()?.takeIf { it.isFinite() && it >= 0 }
+            ?.let { min(it, 70.0) } ?: lastSegmentSpeed
+        maxSpeed = max(maxSpeed, current ?: 0.0)
+        val heading = last.heading?.takeIf { it.isFinite() }
+            ?.let { ((it % 360) + 360) % 360 } ?: lastSegmentHeading
+        var distRef: Double? = null; var bearingRef: Double? = null
+        var closing: Double? = null; var eta: Double? = null
+        if (refLat != null && refLng != null) {
+            distRef = haversineM(last.lat, last.lng, refLat, refLng)
+            bearingRef = bearingDeg(last.lat, last.lng, refLat, refLng)
+            if (points.size > 1) {
+                val prev = points[points.size - 2]
+                val dt = (last.at - prev.at) / 1000.0
+                if (dt > 0) {
+                    val prevDist = haversineM(prev.lat, prev.lng, refLat, refLng)
+                    closing = (prevDist - distRef) / dt
+                    if (closing > 0.5 && distRef > 25) eta = distRef / closing
+                }
+            }
+        }
+        return TrackStats(points.size, distance, duration,
+            if (duration > 0) distance / duration else 0.0, current, maxSpeed,
+            heading, (current ?: 0.0) >= 1.4, jumps, distRef, bearingRef, closing, eta)
+    }
+
+    fun fmtDuration(sec: Double): String {
+        val s = max(0.0, sec).roundToInt()
+        return when {
+            s < 60 -> "$s sec"
+            s < 3600 -> "${(s / 60.0).roundToInt()} min"
+            else -> "${s / 3600} h ${((s % 3600) / 60.0).roundToInt()} min"
+        }
     }
 
     fun gpxExport(points: List<Fix>, name: String): String {

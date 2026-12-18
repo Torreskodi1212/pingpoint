@@ -88,6 +88,17 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
     private var satsUsed = 0
     private var lastShareCode: String? = null
     private var otherPin: Pair<Double, Double>? = null
+    private val otherTrail = mutableListOf<GeoMath.Fix>()
+    private var otherLabel = "Their phone"
+    private var followOther = true
+    private var otherAlerts = true
+    private var otherWasMoving = false
+    private var otherArrivalInside: Boolean? = null
+    private var otherAlertAnchor: GeoMath.Fix? = null
+    private var otherLastAlertAt = 0L
+    private lateinit var followOtherBtn: Button
+    private lateinit var otherAlertsBtn: Button
+    private lateinit var arrivalRadiusInput: EditText
 
     private val wifiReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) { readWifiResults() }
@@ -142,7 +153,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
             setBackgroundColor(Color.parseColor("#0d1117"))
         }
         root.addView(TextView(this).apply {
-            text = "📍 PingPoint Advanced v2.0.1"; textSize = 24f; setTextColor(Color.WHITE)
+            text = "📍 PingPoint Advanced v2.1.0"; textSize = 24f; setTextColor(Color.WHITE)
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         })
         root.addView(TextView(this).apply {
@@ -179,7 +190,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
             setBackgroundColor(Color.parseColor("#161b22")); setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         root.addView(status)
-        root.addView(label("Radar — you, target, trail (no tiles leave the phone)"))
+        root.addView(label("Radar — you, target, your trail, their trail (no tiles leave the phone)"))
         radar = RadarView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(340))
@@ -243,11 +254,12 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
             btn("🧮 Solve from Wi-Fi") { solveFromWifi() }
         ))
 
-        root.addView(label("Live share / watch — end-to-end encrypted relay"))
+        root.addView(label("Track a phone — live share / watch, end-to-end encrypted"))
         root.addView(TextView(this).apply {
-            text = "Your phone encrypts each point before sending; the server cannot read it. " +
-                "No phone number, no account — share the code, it expires in 1 hour, Stop erases it. " +
-                "Anyone with the code can watch until it expires."
+            text = "Track another phone with its owner's permission: they tap Create code + share " +
+                "and send you the code; you tap Watch code. Their trail, speed, distance and ETA " +
+                "are calculated on this phone only. The server cannot read the location. Sharing " +
+                "is visible on their phone, expires, and Stop + erase deletes the pin."
             textSize = 13f; setTextColor(Color.LTGRAY); setPadding(0, dp(2), 0, dp(6))
         })
         serverInput = input("Relay URL  https://pingpoint-relay.…workers.dev")
@@ -280,6 +292,26 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
                     .setAction(ShareService.ACTION_EXTEND))
                 toast("Extend sent (max 24h from creation)")
             }
+        ))
+        arrivalRadiusInput = input("Arrival alert radius metres (default 100)", numeric = true)
+        arrivalRadiusInput.setText("100")
+        root.addView(arrivalRadiusInput)
+        followOtherBtn = btn("🧭 Follow them: ON") {
+            followOther = !followOther
+            followOtherBtn.text = "🧭 Follow them: ${if (followOther) "ON" else "OFF"}"
+            if (followOther) otherPin?.let { target = it
+                targetInput.setText("%.6f, %.6f".format(it.first, it.second)) }
+            updateUi()
+        }
+        otherAlertsBtn = btn("🔔 Move/arrival alerts: ON") {
+            otherAlerts = !otherAlerts
+            otherAlertsBtn.text = "🔔 Move/arrival alerts: ${if (otherAlerts) "ON" else "OFF"}"
+            updateUi()
+        }
+        root.addView(row(followOtherBtn, otherAlertsBtn))
+        root.addView(row(
+            btn("⬇ Their GPX trail") { shareOtherGpx() },
+            btn("Clear their trail") { clearOtherTrail(); updateUi() }
         ))
         root.addView(row(
             btn("Permissions") { ensurePermissions(force = true) }
@@ -678,6 +710,62 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         }, "Export GPX trail"))
     }
 
+    private fun shareOtherGpx() {
+        if (otherTrail.size < 2) { toast("Watch their phone first — trail needs 2+ points"); return }
+        val gpx = GeoMath.gpxExport(otherTrail, "$otherLabel track")
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = "application/gpx+xml"
+            putExtra(Intent.EXTRA_TEXT, gpx)
+            putExtra(Intent.EXTRA_SUBJECT, "pingpoint-their-track.gpx")
+        }, "Export their GPX trail"))
+    }
+    private fun clearOtherTrail() {
+        otherTrail.clear(); otherWasMoving = false; otherArrivalInside = null
+        otherAlertAnchor = null
+    }
+    private fun otherReference(): Pair<Double, Double>? =
+        me?.let { it.lat to it.lng } ?: target
+    private fun recordOtherPoint(point: RelayCrypto.Point) {
+        otherLabel = point.label.ifBlank { "Their phone" }
+        val fix = GeoMath.Fix(point.lat, point.lng, point.acc.toDouble(), point.ts,
+            point.alt, point.spd?.toFloat(), point.hdg, point.battery, point.seq)
+        if (!GeoMath.appendTrackPoint(otherTrail, fix)) return
+        if (otherAlertAnchor == null) otherAlertAnchor = fix
+        val ref = otherReference()
+        val stats = GeoMath.trackStats(otherTrail, ref?.first, ref?.second)
+        if (otherAlerts && otherTrail.size > 1) {
+            val now = System.currentTimeMillis()
+            val anchor = otherAlertAnchor
+            when {
+                stats.moving && !otherWasMoving && now - otherLastAlertAt > 60000 -> {
+                    otherLastAlertAt = now; otherAlertAnchor = fix
+                    beep(); buzz(longArrayOf(0, 200, 100, 200))
+                    toast("🏃 $otherLabel started moving at %.1f mph"
+                        .format((stats.currentSpeedMps ?: 0.0) * 2.23694))
+                }
+                anchor != null && GeoMath.haversineM(anchor.lat, anchor.lng, fix.lat, fix.lng) >= 100 &&
+                    now - otherLastAlertAt > 60000 -> {
+                    otherLastAlertAt = now; otherAlertAnchor = fix
+                    beep(); buzz(longArrayOf(0, 200, 100, 200))
+                    toast("📍 $otherLabel moved at least 100 metres")
+                }
+            }
+            val distRef = stats.distanceToReferenceM
+            if (ref != null && distRef != null) {
+                val radius = arrivalRadiusInput.text.toString().toDoubleOrNull()
+                    ?.coerceIn(25.0, 5000.0) ?: 100.0
+                val inside = distRef <= radius
+                if (inside && otherArrivalInside != true) {
+                    beep(); buzz(longArrayOf(0, 300, 100, 300))
+                    toast("✅ $otherLabel is within ${radius.roundToInt()} m of " +
+                        if (me != null) "you" else "your target")
+                }
+                otherArrivalInside = inside
+            }
+        }
+        otherWasMoving = stats.moving
+    }
+
     /* ---------------- encrypted relay v2 ---------------- */
     private fun startLiveShare() {
         saveInputs()
@@ -710,7 +798,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
     private fun toggleWatch() {
         if (watching) {
             watching = false
-            relayText = "⏹ Stopped watching."
+            relayText = "⏹ Stopped watching. Their trail is kept for GPX export until you clear it."
             updateUi(); return
         }
         saveInputs()
@@ -719,6 +807,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         if (!server.startsWith("https://")) { toast("Relay URL must start with https://"); return }
         if (code == null) { toast("That code is not valid — check for typos"); return }
         watching = true; watchLastSeq = 0
+        clearOtherTrail(); otherPin = null
         relayText = "👀 Deriving keys from code (a second)…"; updateUi()
         Thread {
             try {
@@ -740,11 +829,18 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
                                 watchLastSeq = point.seq
                                 runOnUiThread {
                                     otherPin = point.lat to point.lng
-                                    target = point.lat to point.lng
-                                    targetInput.setText("%.6f, %.6f".format(point.lat, point.lng))
+                                    recordOtherPoint(point)
+                                    if (followOther) {
+                                        target = point.lat to point.lng
+                                        targetInput.setText("%.6f, %.6f".format(point.lat, point.lng))
+                                    }
                                     relayText = "👀 ${point.label}: %.6f, %.6f ±%d m (%s)\n".format(
                                         point.lat, point.lng, point.acc, point.precision) +
-                                        "  Target set to their pin — guide + fence now point at them."
+                                        (point.spd?.let { "  Speed %.1f mph".format(it * 2.23694) } ?: "") +
+                                        (point.hdg?.let { " · heading ${GeoMath.compass(it)} (${it.roundToInt()}°)" } ?: "") +
+                                        (point.battery?.let { " · 🔋 $it%" } ?: "") +
+                                        if (followOther) "\n  Following them — guide + radar point at their pin."
+                                        else "\n  Follow is OFF — your target was left unchanged."
                                     beep(); updateUi()
                                 }
                             }
@@ -776,7 +872,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
                         }
                     }
                     var slept = 0
-                    while (watching && slept < 15000) { Thread.sleep(500); slept += 500 }
+                    while (watching && slept < 5000) { Thread.sleep(500); slept += 500 }
                 }
             } catch (e: Exception) {
                 watching = false
@@ -891,6 +987,30 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
                 sb.append("\n   fence ${fenceRadius.toInt()} m: ${if (d <= fenceRadius) "🟢 INSIDE" else "⚪ outside"}\n")
             } else sb.append("🎯 Target set — ping to get distance + direction\n")
         }
+        if (otherTrail.isNotEmpty()) {
+            val ref = otherReference()
+            val st = GeoMath.trackStats(otherTrail, ref?.first, ref?.second)
+            val last = otherTrail.last()
+            val ageSec = max(0L, (System.currentTimeMillis() - last.at) / 1000)
+            sb.append("🧭 $otherLabel trail: ${st.points} points · ${GeoMath.fmtDist(st.distanceM)} travelled · " +
+                "${GeoMath.fmtDuration(st.durationSec)}\n")
+            sb.append("   ${if (st.moving) "🏃 Moving" else "🧍 Still / slow"}")
+            st.currentSpeedMps?.let { sb.append(" · %.1f mph".format(it * 2.23694)) }
+            st.headingDeg?.let { sb.append(" heading ${GeoMath.compass(it)} (${it.roundToInt()}°)") }
+            sb.append(" · max %.1f mph".format(st.maxSpeedMps * 2.23694))
+            last.battery?.let { sb.append(" · 🔋 $it%") }
+            sb.append("\n   last point ${ageSec}s old")
+            if (st.excludedJumps > 0) sb.append(" · ${st.excludedJumps} GPS jump(s) ignored")
+            st.distanceToReferenceM?.let { d ->
+                sb.append("\n   📍 ${GeoMath.fmtDist(d)} from ${if (me != null) "you" else "your target"}")
+                when {
+                    (st.closingSpeedMps ?: 0.0) > 0.5 -> sb.append(" · getting closer")
+                    (st.closingSpeedMps ?: 0.0) < -0.5 -> sb.append(" · moving away")
+                }
+                st.etaSec?.let { sb.append(" · ETA about ${GeoMath.fmtDuration(it)}") }
+            } ?: sb.append("\n   Ping this phone to see distance + ETA to you")
+            sb.append("\n")
+        }
         sb.append("\n").append(gnssText).append("\n\n")
         sb.append(cellText).append("\n\n")
         sb.append(wifiText).append("\n\n")
@@ -899,7 +1019,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         status.text = sb.toString()
         if (::radar.isInitialized) {
             radar.me = me; radar.target = target; radar.other = otherPin
-            radar.trail = trail; radar.compassDeg = compassDeg
+            radar.trail = trail; radar.otherTrail = otherTrail; radar.compassDeg = compassDeg
             radar.invalidate()
         }
     }
@@ -928,10 +1048,16 @@ workers.dev URL into the relay URL field below.
 3. Tap 🔗 Share my code to send it. A notification stays visible the
    whole time you share. ⏹ Stop + erase ends it and deletes the pin.
 
-👀 WATCH SOMEONE
-Enter the same relay URL + their code, tap 👀 Watch code. Their pin
-becomes your target, so the guide and radar point at them. "Pin went
-stale" = they lost GPS; "Sharing ended" = they stopped or it expired.
+👀 TRACK A PHONE (with their permission)
+They tap 🔐 Create code + share on their phone and send you the code.
+Enter the same relay URL + code, tap 👀 Watch code. PingPoint follows
+their pin every few seconds, draws their orange trail on the radar,
+and shows distance travelled, speed, heading, battery, distance from
+you and ETA. Follow ON makes them your guide target. Movement and
+arrival alerts beep/buzz; set the arrival radius first. Their trail
+stays on this phone only and can be exported as GPX or cleared.
+"Pin went stale" = they lost GPS; "Sharing ended" = they stopped or
+it expired. There is no silent or number-only tracking mode.
 
 📡 RADIOS — TRIANGULATION TOOLS
 • Cell: serving + neighbour towers and signal. Android gives no tower

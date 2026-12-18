@@ -189,14 +189,19 @@ object RelayCrypto {
         val seq = lng("seq") ?: throw IllegalStateException("bad point")
         val acc = dbl("acc") ?: throw IllegalStateException("bad point")
         val ts = lng("ts") ?: throw IllegalStateException("bad point")
+        val alt = dbl("alt"); val spd = dbl("spd"); val hdg = dbl("hdg")
+        val battery = lng("battery")?.toInt()
         require(seq == w.seq && lat in -90.0..90.0 && lngV in -180.0..180.0 &&
-            acc in 0.0..100000.0 && ts > 0) { "point sanity" }
+            acc in 0.0..100000.0 && ts > 0 &&
+            (alt == null || alt in -500.0..10000.0) &&
+            (spd == null || spd in 0.0..150.0) &&
+            (hdg == null || hdg in 0.0..360.0) &&
+            (battery == null || battery in 0..100)) { "point sanity" }
         val label = Regex("\"label\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(json)
             ?.groupValues?.get(1)?.replace("\\\"", "\"")?.replace("\\\\", "\\") ?: "My phone"
         val precision = Regex("\"precision\":\"([^\"]*)\"").find(json)?.groupValues?.get(1) ?: "exact"
         require(precision in setOf("exact", "100m", "1km")) { "bad precision" }
         return Point(lat, lngV, acc.toInt(), label,
-            ts, seq, precision, dbl("alt"), dbl("spd"), dbl("hdg"),
-            lng("battery")?.toInt())
+            ts, seq, precision, alt, spd, hdg, battery)
     }
 }
