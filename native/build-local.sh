@@ -15,7 +15,7 @@ echo "== kotlinc =="
 kotlinc $APP/app/src/main/java/app/pingpoint/*.kt -classpath $AJAR -jvm-target 1.8 -d $OUT/classes
 echo "== aapt2 link =="
 $BT/aapt2 link -o $OUT/base.apk --manifest $APP/app/src/main/AndroidManifest.xml \
-  -I $AJAR --version-code 10004 --version-name 2.0.1 --auto-add-overlay
+  -I $AJAR --version-code 10005 --version-name 2.1.0 --auto-add-overlay
 echo "== jar + d8 =="
 $JAVA_HOME/bin/jar cf $OUT/classes.jar -C $OUT/classes .
 $BT/d8 --lib $AJAR --release --output $OUT/dex $OUT/classes.jar $HOME/workspace/tools/kotlinc/lib/kotlin-stdlib.jar
