@@ -1,0 +1,29 @@
+{
+  "note": "PingPoint Relay v2 shared JS/Kotlin test vectors. If a platform disagrees, the vector wins.",
+  "code": "0123-4567-89AR",
+  "ikmHex": "4f64ea556ee896cd7005e21aead4a5f9875f5f3ba600cfd6314b81891b4672e5",
+  "lookupId": "ldPELg1Eqf68VuxljZayeQ",
+  "readToken": "hC5IqK96Q9qGztlu6lEnci097VavjzvWIllgbEumcBo",
+  "encKeyHex": "83b412e8f783b63e9e751958a80f570eae72f3d0514943b1c81d806639f4f744",
+  "secret": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk",
+  "secretLookupId": "mnIzBpkoRtoLSeasZK0eBA",
+  "secretReadToken": "DxK8BzrZ5eGBpQ88F6ebUDE4Mhr6LivXSHkmewdOP1k",
+  "secretEncKeyHex": "4a59b109814645f9e03d8f9e9e6d063bcc665f16eba01aae00a40c3da7b0f5d1",
+  "point": {
+    "lat": 34.7304,
+    "lng": -86.5861,
+    "acc": 8,
+    "label": "Kodi",
+    "ts": 1766000000000,
+    "seq": 42,
+    "precision": "exact"
+  },
+  "saltB64": "AQIDBA",
+  "sentAtBucket": 29433333,
+  "ctB64": "E0B40aB1qRZwyj3gZkA8D-jo9j27NSoMJztbT2evvjvUZ12PIrIjk1WKOWtWC6TRg4z5hmX5S4TcXv28IJNSQJasrhUkXJg7NEnLrRvun1bbWdSTluYqxB_ALPR0BxfP3JsvIi1PqhDA-omKt67ZquLu9VFK7Tmi6wV77ZwNfQro8lGdDuQXzqufNuOMwQ1qSmh9CBS_9sETpueG4TPk68uJmC4IU91b7dWwsPs-Q2plOANPaCaEDAOq85cj2qzLKvn1R8e2mmGjMkMwcV63RSvIkOwwQibtb8bHpSKOhEoAO7mHLelnXvTckjrGmA7vk5-7qetObjut6bj_kQJqrkQBqc6dtSckBYcaOA3CqHTR8zGNsimc9XIee0i5_40bBxJ_GcyCrsMY1JBMuw23hXx5FL7MMTM9O6IvhewjPEw6b4564ocgQxyoECdcXzcy0d0-WKxEl_VPkyFr6DKUgWxKNP9X2GbWP-1YVmsCQiTz7Ksaabnb4D5LoHX0Ej1Ji2Mo1hMAB_-yretmXmoPAw",
+  "snap1km": {
+    "lat": 34.731,
+    "lng": -86.589,
+    "acc": 1000
+  }
+}
