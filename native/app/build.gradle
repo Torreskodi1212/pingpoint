@@ -13,7 +13,7 @@ android {
         minSdk 26
         targetSdk 30
         versionCode vc
-        versionName "2.0.1"
+        versionName "2.1.0"
     }
     // Stable signing key: a fresh debug key on every CI build breaks
     // updates (Android refuses to install over a differently-signed build).
