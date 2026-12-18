@@ -34,7 +34,7 @@
   .row > * { flex:1; }
   .check { display:flex; gap:10px; align-items:center; margin-top:12px; font-size:14px; color:#ddd; }
   .check input { width:20px; height:20px; }
-  #status, #targetStatus, #shareStatus, #liveStatus { margin-top:12px; font-size:15px; line-height:1.65; word-break:break-word; }
+  #status, #targetStatus, #shareStatus, #liveStatus, #otherTrackStatus { margin-top:12px; font-size:15px; line-height:1.65; word-break:break-word; }
   .ok{color:#7ee787}.err{color:#ff7b72}.warn{color:#e3b341}
   .samples { font-size:13px; color:#aaa; line-height:1.7; margin-top:8px; font-family:ui-monospace,monospace; }
   #banner { display:none; border:1.5px solid #e3b341; background:#2d230a; color:#f0d48a;
@@ -47,7 +47,7 @@
 <body>
 <div id="map"></div>
 <div class="wrap">
-  <h1>📍 PingPoint Advanced <span style="font-size:14px;color:#7ee787">v2.0.1</span></h1>
+  <h1>📍 PingPoint Advanced <span style="font-size:14px;color:#7ee787">v2.1.0</span></h1>
   <p class="sub">Ping a phone to a specific location. The pin comes from that phone's own
   GPS/Wi-Fi/cell fix — a phone number alone can never produce a pin, and only the carrier
   can do tower triangulation on a number. This app does the version that actually works.</p>
@@ -75,8 +75,9 @@
     command center. <b>Guide:</b> set a target in section 2 and follow distance/bearing/beeps.
     <b>Share live:</b> deploy the relay once (Termux: <code>bash deploy-relay.sh</code>), paste its
     https URL in section 4, tap Start encrypted sharing, send the link/code only to who should watch.
-    <b>Watch:</b> open their join link or enter their code in section 4, tap Watch — their pin becomes
-    your target. <b>Stop + erase</b> ends sharing and deletes the pin instantly.</p>
+    <b>Track a phone:</b> open their join link or enter their code in section 4, tap Watch — PingPoint follows
+    their pin, draws their trail on this phone only, and can alert you when they move or arrive.
+    <b>Stop + erase</b> ends sharing and deletes the pin instantly.</p>
     <p><b>Honest limits:</b> a phone number alone can never give a pin — only the carrier can
     tower-triangulate a number. Points are encrypted on the phone before sending; the relay cannot
     read location, label, or number. Anyone with the link/code can watch until it expires.
@@ -124,13 +125,13 @@
   </div>
 
   <div class="card">
-    <h2>4 · Live share / watch — end-to-end encrypted relay</h2>
-    <p>Two phones, live pin, and the server <b>cannot see the location</b>: your phone
-    encrypts each point (AES-256-GCM) before sending, the other phone decrypts it.
-    No phone number, no account — you share a link or a code, it expires on its own,
-    and Stop erases it. Anyone with the link/code can watch until it expires, so
-    send it only to who you mean to. Map tiles still show OpenStreetMap roughly
-    which area you're viewing.</p>
+    <h2>4 · Track a phone — live share / watch, end-to-end encrypted</h2>
+    <p>Track another phone <b>with its owner's permission</b>: they tap Start encrypted
+    sharing and send you the link/code; you tap Watch. Their phone encrypts each point
+    (AES-256-GCM) before sending, this phone decrypts it, follows the pin, and keeps the
+    trail here only — the server <b>cannot see the location</b>. No phone number or account,
+    sharing is visible on their phone, it expires on its own, and Stop erases it. Anyone
+    with the link/code can watch until it expires, so send it only to who you mean to.</p>
     <label for="serverUrl">Relay server URL</label>
     <input type="url" id="serverUrl" placeholder="https://pingpoint-relay.&lt;you&gt;.workers.dev">
     <div class="row">
@@ -165,7 +166,17 @@
       <button id="relayWatchBtn" class="ghost">👀 Watch</button>
       <button id="relayUnwatchBtn" class="ghost" style="display:none">⏹ Stop watching</button>
     </div>
+    <div class="check"><input type="checkbox" id="followOtherToggle" checked><label for="followOtherToggle" style="margin:0;color:#ddd">Follow their phone on the map</label></div>
+    <div class="check"><input type="checkbox" id="otherAlertsToggle" checked><label for="otherAlertsToggle" style="margin:0;color:#ddd">Movement + arrival alerts (beep, buzz, voice if enabled)</label></div>
+    <label for="arrivalRadius">Arrival alert radius in metres (around you, or your target if you have not pinged)</label>
+    <input type="text" id="arrivalRadius" value="100" inputmode="decimal">
     <div id="liveStatus"></div>
+    <div id="otherTrackStatus">Their trail will appear here after the first watched point. It is kept in this tab only, never uploaded.</div>
+    <div class="row">
+      <button id="otherGpxBtn" class="ghost" disabled>⬇ Their GPX</button>
+      <button id="otherCsvBtn" class="ghost" disabled>⬇ Their CSV</button>
+      <button id="clearOtherTrailBtn" class="ghost">Clear their trail</button>
+    </div>
   </div>
 
   <div class="card">
@@ -427,10 +438,79 @@ function deadReckon(lat, lng, speedMps, headingDeg, elapsedSec, baseAccM) {
            acc: Math.round((baseAccM || 10) + dist * 0.15 + elapsedSec * 2) };
 }
 
+/* Watched-phone trail math. Points arrive about every 10 s from a phone whose
+   owner started sharing. Distance ignores stationary GPS jitter and impossible
+   jumps, so one bad fix cannot invent a trip across town. */
+function appendTrackPoint(points, point, maxPoints) {
+  if (!point || !isFinite(point.lat) || !isFinite(point.lng) || !isFinite(point.at) ||
+      point.lat < -90 || point.lat > 90 || point.lng < -180 || point.lng > 180) return false;
+  var prev = points[points.length - 1];
+  if (prev) {
+    if (point.seq != null && prev.seq != null && point.seq <= prev.seq) return false;
+    if (point.at <= prev.at) return false;
+  }
+  points.push(point);
+  var cap = maxPoints || 2000;
+  while (points.length > cap) points.shift();
+  return true;
+}
+function trackStats(points, reference) {
+  var out = { points: points ? points.length : 0, distanceM: 0, durationSec: 0,
+    avgSpeedMps: 0, currentSpeedMps: null, maxSpeedMps: 0, headingDeg: null,
+    moving: false, excludedJumps: 0, distanceToReferenceM: null,
+    bearingToReferenceDeg: null, closingSpeedMps: null, etaSec: null };
+  if (!points || !points.length) return out;
+  var last = points[points.length - 1];
+  out.durationSec = Math.max(0, (last.at - points[0].at) / 1000);
+  var lastSegmentSpeed = null, lastSegmentHeading = null;
+  for (var i = 1; i < points.length; i++) {
+    var a = points[i - 1], b = points[i], dt = (b.at - a.at) / 1000;
+    if (!(dt > 0)) continue;
+    var d = haversineM(a.lat, a.lng, b.lat, b.lng);
+    var jitter = Math.max(5, Math.min(50, ((a.acc || 20) + (b.acc || 20)) * 0.5));
+    if (d > 70 * dt + (a.acc || 0) + (b.acc || 0) + 100) { out.excludedJumps++; continue; }
+    if (d > jitter) out.distanceM += d;
+    var segSpeed = d / dt;
+    if (segSpeed <= 70) {
+      lastSegmentSpeed = segSpeed;
+      out.maxSpeedMps = Math.max(out.maxSpeedMps, segSpeed);
+      if (d > jitter) lastSegmentHeading = bearingDeg(a.lat, a.lng, b.lat, b.lng);
+    }
+  }
+  out.avgSpeedMps = out.durationSec > 0 ? out.distanceM / out.durationSec : 0;
+  out.currentSpeedMps = (last.speed != null && isFinite(last.speed) && last.speed >= 0)
+    ? Math.min(last.speed, 70) : lastSegmentSpeed;
+  out.maxSpeedMps = Math.max(out.maxSpeedMps, out.currentSpeedMps || 0);
+  out.headingDeg = (last.heading != null && isFinite(last.heading))
+    ? ((last.heading % 360) + 360) % 360 : lastSegmentHeading;
+  out.moving = (out.currentSpeedMps || 0) >= 1.4;
+  if (reference && isFinite(reference.lat) && isFinite(reference.lng)) {
+    out.distanceToReferenceM = haversineM(last.lat, last.lng, reference.lat, reference.lng);
+    out.bearingToReferenceDeg = bearingDeg(last.lat, last.lng, reference.lat, reference.lng);
+    if (points.length > 1) {
+      var prev = points[points.length - 2], pdt = (last.at - prev.at) / 1000;
+      if (pdt > 0) {
+        var prevDist = haversineM(prev.lat, prev.lng, reference.lat, reference.lng);
+        out.closingSpeedMps = (prevDist - out.distanceToReferenceM) / pdt;
+        if (out.closingSpeedMps > 0.5 && out.distanceToReferenceM > 25)
+          out.etaSec = out.distanceToReferenceM / out.closingSpeedMps;
+      }
+    }
+  }
+  return out;
+}
+function fmtDuration(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  if (sec < 60) return sec + ' sec';
+  if (sec < 3600) return Math.round(sec / 60) + ' min';
+  return Math.floor(sec / 3600) + ' h ' + Math.round((sec % 3600) / 60) + ' min';
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { haversineM, bearingDeg, compass, combineFixes, fmtDist, parseCoords,
     toENU, fromENU, trilaterate, rssiToDistance, kalmanInit, kalmanStep,
-    destinationPoint, toDMS, toUTM, gpxExport, fixGrade, deadReckon };
+    destinationPoint, toDMS, toUTM, gpxExport, fixGrade, deadReckon,
+    appendTrackPoint, trackStats, fmtDuration };
 }
 
 /* ---------- relay v2 crypto (source: relay/relay-crypto.js) ---------- */
@@ -591,7 +671,11 @@ async function ppDecryptPoint(derived, wire) {
       !['exact', '100m', '1km'].includes(point.precision) ||
       !(typeof point.acc === 'number' && point.acc >= 0 && point.acc <= 100000) ||
       typeof point.label !== 'string' || point.label.length > 40 ||
-      !(typeof point.ts === 'number' && point.ts > 0))
+      !(typeof point.ts === 'number' && point.ts > 0) ||
+      (point.alt != null && !(point.alt >= -500 && point.alt <= 10000)) ||
+      (point.spd != null && !(point.spd >= 0 && point.spd <= 150)) ||
+      (point.hdg != null && !(point.hdg >= 0 && point.hdg <= 360)) ||
+      (point.battery != null && !(point.battery >= 0 && point.battery <= 100)))
     throw new Error('Decrypted point failed sanity checks');
   return point;
 }
@@ -636,6 +720,9 @@ if (typeof document !== 'undefined') (function () {
   var me = null, meMarker = null, meCircle = null;          // my combined ping
   var target = null, targetMarker = null, guideLine = null; // specific place
   var other = null, otherMarker = null, otherCircle = null; // shared-in pin
+  var otherTrail = [], otherTrailLine = null, otherLabel = 'Their phone';
+  var otherArrivalInside = null, otherWasMoving = false, otherAlertAnchor = null;
+  var otherLastAlertAt = 0, otherAlertText = '';
   var audioCtx = null, proxTimer = null;
 
   function beep(freq, dur) {
@@ -1158,8 +1245,13 @@ if (typeof document !== 'undefined') (function () {
       ' ' + compass(bearingDeg(me.lat, me.lng, target.lat, target.lng)));
     else if (target) parts.push('🎯 Target set');
     parts.push(tracking ? '🔴 Tracking (' + trail.length + ' pts)' : '⚪ Not tracking');
-    parts.push(relay ? '🔐 Sharing encrypted (' + Math.max(0, Math.round((relay.expiresAt - Date.now()) / 60000)) + ' min left)'
-               : relayWatch ? '👀 Watching encrypted pin' : '🔐 Relay idle');
+    if (relay) parts.push('🔐 Sharing encrypted (' + Math.max(0, Math.round((relay.expiresAt - Date.now()) / 60000)) + ' min left)');
+    else if (relayWatch) {
+      var os = trackStats(otherTrail, me || target);
+      parts.push('👀 Tracking ' + esc(otherLabel) + ' · ' + os.points + ' pts · ' +
+        fmtDist(os.distanceM) + ' travelled' +
+        (os.currentSpeedMps != null ? ' · ' + (os.currentSpeedMps * 2.23694).toFixed(1) + ' mph' : ''));
+    } else parts.push('🔐 Relay idle');
     parts.push('⚓ ' + anchors.length + ' anchors' + (lastSolved ? ' · solved ±' + lastSolved.rms.toFixed(1) + ' m RMS' : ''));
     parts.push($('fenceToggle').checked ? '⭕ Geofence armed' : '⭕ Geofence off');
     el.innerHTML = parts.join('<br>');
@@ -1259,7 +1351,7 @@ if (typeof document !== 'undefined') (function () {
         readHash: ppHex(await ppSha256(derived.readToken)),
         writeHash: ppHex(await ppSha256(writeToken)),
         deleteHash: ppHex(await ppSha256(deleteToken)),
-        ttlSec: ttlSec, intervalSec: 15,
+        ttlSec: ttlSec, intervalSec: 10,
       }});
       relay = {
         server: relayServer(),
@@ -1281,14 +1373,18 @@ if (typeof document !== 'undefined') (function () {
         if (relay.seq === 0) publishRelayPoint();
       }, function (err) { relayFail(new Error('Location: ' + err.message)); },
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
-      relay.timer = setInterval(publishRelayPoint, 15000);
+      relay.timer = setInterval(publishRelayPoint, 10000);
     } catch (e) {
       relayFail(e);
       $('relayStartBtn').disabled = false;
     }
   });
 
-  var relayPublishing = false;
+  var relayPublishing = false, relayBatteryPct = null;
+  if (navigator.getBattery) navigator.getBattery().then(function (b) {
+    var readBattery = function () { relayBatteryPct = Math.round(b.level * 100); };
+    readBattery(); b.addEventListener('levelchange', readBattery);
+  }).catch(function () {});
   async function publishRelayPoint() {
     if (!relay || !relay.latest || relayPublishing) return;
     relayPublishing = true;
@@ -1313,6 +1409,7 @@ if (typeof document !== 'undefined') (function () {
         acc: snapped.acc != null ? snapped.acc : Math.round(c.accuracy || 50),
         alt: exact ? c.altitude : null, spd: exact ? c.speed : null, hdg: exact ? c.heading : null,
         label: relay.label, ts: relay.latest.timestamp, seq: relay.seq, precision: relay.precision,
+        battery: relayBatteryPct,
       });
       var res = await relayFetch('/v2/rooms/' + relay.derived.lookupId + '/point',
         { method: 'PUT', token: relay.writeToken, body: wire, server: relay.server });
@@ -1367,10 +1464,121 @@ if (typeof document !== 'undefined') (function () {
     }
   });
 
+  /* ----- track a phone: viewer-side trail, stats, alerts, export ----- */
+  function otherReference() { return me || target; }
+  function renderOtherTrail() {
+    if (otherTrail.length > 1) {
+      if (!otherTrailLine) otherTrailLine = L.polyline([], { color: '#f0883e', weight: 5 }).addTo(map);
+      otherTrailLine.setLatLngs(otherTrail.map(function (t) { return [t.lat, t.lng]; }));
+    } else if (otherTrailLine) { map.removeLayer(otherTrailLine); otherTrailLine = null; }
+    $('otherGpxBtn').disabled = $('otherCsvBtn').disabled = otherTrail.length < 2;
+  }
+  function updateOtherTrackStatus(extra) {
+    var el = $('otherTrackStatus'); if (!el) return;
+    if (!otherTrail.length) {
+      el.textContent = extra || 'Their trail will appear here after the first watched point. It is kept in this tab only, never uploaded.';
+      renderOtherTrail(); return;
+    }
+    var ref = otherReference(), refName = me ? 'you' : 'your target';
+    var st = trackStats(otherTrail, ref), last = otherTrail[otherTrail.length - 1];
+    var age = Math.max(0, Math.round((Date.now() - last.at) / 1000));
+    var html = '<b>🧭 ' + esc(otherLabel) + ' trail:</b> ' + st.points + ' points · <b>' +
+      fmtDist(st.distanceM) + '</b> travelled · ' + fmtDuration(st.durationSec) +
+      '<br>' + (st.moving ? '🏃 Moving' : '🧍 Still / slow') +
+      (st.currentSpeedMps != null ? ' · <b>' + (st.currentSpeedMps * 2.23694).toFixed(1) + ' mph</b>' : '') +
+      (st.headingDeg != null ? ' heading ' + compass(st.headingDeg) + ' (' + Math.round(st.headingDeg) + '°)' : '') +
+      ' · max ' + (st.maxSpeedMps * 2.23694).toFixed(1) + ' mph' +
+      (last.battery != null ? ' · 🔋 ' + Math.round(last.battery) + '%' : '') +
+      '<br>Last point ' + age + ' sec old' +
+      (st.excludedJumps ? ' · ' + st.excludedJumps + ' impossible GPS jump(s) ignored' : '');
+    if (ref && st.distanceToReferenceM != null) {
+      html += '<br>📍 ' + fmtDist(st.distanceToReferenceM) + ' from ' + refName +
+        (st.closingSpeedMps > 0.5 ? ' · getting closer' :
+         st.closingSpeedMps < -0.5 ? ' · moving away' : '') +
+        (st.etaSec != null ? ' · ETA about <b>' + fmtDuration(st.etaSec) + '</b> at current closing speed' : '');
+    } else html += '<br>Ping this phone to see distance and ETA to you.';
+    if (otherAlertText) html += '<br><span class="warn">' + esc(otherAlertText) + '</span>';
+    if (extra) html += '<br>' + extra;
+    el.innerHTML = html;
+    renderOtherTrail();
+    if (typeof updateCommand === 'function') updateCommand();
+  }
+  function otherAlert(message) {
+    otherAlertText = message;
+    beep(1320, 0.16); setTimeout(function () { beep(880, 0.16); }, 190);
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    speak(message);
+    try {
+      if (window.Notification && Notification.permission === 'granted')
+        new Notification('PingPoint', { body: message });
+    } catch (e) {}
+  }
+  function recordOtherPoint(point) {
+    otherLabel = point.label || 'Their phone';
+    var pt = { lat: point.lat, lng: point.lng, acc: point.acc, alt: point.alt,
+      speed: point.spd, heading: point.hdg, battery: point.battery,
+      at: point.ts, seq: point.seq };
+    if (!appendTrackPoint(otherTrail, pt, 2000)) { updateOtherTrackStatus(); return false; }
+    var st = trackStats(otherTrail, otherReference());
+    if (!otherAlertAnchor) otherAlertAnchor = pt;
+    if ($('otherAlertsToggle').checked && otherTrail.length > 1) {
+      var now = Date.now();
+      if (st.moving && !otherWasMoving && now - otherLastAlertAt > 60000) {
+        otherLastAlertAt = now; otherAlertAnchor = pt;
+        otherAlert(otherLabel + ' started moving at ' +
+          (st.currentSpeedMps * 2.23694).toFixed(1) + ' mph.');
+      } else if (otherAlertAnchor &&
+          haversineM(otherAlertAnchor.lat, otherAlertAnchor.lng, pt.lat, pt.lng) >= 100 &&
+          now - otherLastAlertAt > 60000) {
+        otherLastAlertAt = now; otherAlertAnchor = pt;
+        otherAlert(otherLabel + ' moved at least 100 metres from the last alert point.');
+      }
+      var ref = otherReference();
+      if (ref && st.distanceToReferenceM != null) {
+        var radius = Math.max(25, Math.min(5000, parseFloat($('arrivalRadius').value) || 100));
+        var inside = st.distanceToReferenceM <= radius;
+        if (inside && otherArrivalInside !== true)
+          otherAlert(otherLabel + ' is within ' + Math.round(radius) + ' metres of ' +
+            (me ? 'you' : 'your target') + '.');
+        otherArrivalInside = inside;
+      }
+    }
+    otherWasMoving = st.moving;
+    updateOtherTrackStatus();
+    return true;
+  }
+  function clearOtherTrail(message) {
+    otherTrail = []; otherArrivalInside = null; otherWasMoving = false;
+    otherAlertAnchor = null; otherAlertText = '';
+    updateOtherTrackStatus(message || 'Their trail cleared from this tab.');
+  }
+  $('clearOtherTrailBtn').addEventListener('click', function () { clearOtherTrail(); });
+  $('otherGpxBtn').addEventListener('click', function () {
+    download('pingpoint-their-track.gpx', gpxExport(otherTrail, otherLabel + ' track'), 'application/gpx+xml');
+  });
+  $('otherCsvBtn').addEventListener('click', function () {
+    var rows = ['time,lat,lng,accuracy_m,altitude_m,speed_mps,heading_deg,battery_pct,seq']
+      .concat(otherTrail.map(function (t) {
+        return [new Date(t.at).toISOString(), t.lat.toFixed(7), t.lng.toFixed(7), t.acc,
+          t.alt == null ? '' : t.alt.toFixed(1), t.speed == null ? '' : t.speed.toFixed(2),
+          t.heading == null ? '' : Math.round(t.heading),
+          t.battery == null ? '' : Math.round(t.battery), t.seq == null ? '' : t.seq].join(',');
+      }));
+    download('pingpoint-their-track.csv', rows.join('\n'), 'text/csv');
+  });
+  $('otherAlertsToggle').addEventListener('change', function () {
+    if (this.checked && window.Notification && Notification.permission === 'default')
+      Notification.requestPermission().catch(function () {});
+  });
+  $('arrivalRadius').addEventListener('change', function () {
+    otherArrivalInside = null; updateOtherTrackStatus();
+  });
+
   /* viewer */
   async function startWatch(derived, description) {
     if (!relayServer()) { relayFail(new Error('Enter the relay URL first')); return; }
     stopWatch();
+    clearOtherTrail('Waiting for their first encrypted point…');
     relayWatch = { derived: derived, lastSeq: 0, timer: null, server: relayServer() };
     $('relayUnwatchBtn').style.display = 'block';
     $('liveStatus').innerHTML = '👀 Watching ' + esc(description) + ' — decrypting on this phone…';
@@ -1384,7 +1592,9 @@ if (typeof document !== 'undefined') (function () {
         var point = await ppDecryptPoint(derived, wire);
         if (point.seq <= relayWatch.lastSeq) return;
         relayWatch.lastSeq = point.seq;
-        other = { lat: point.lat, lng: point.lng, acc: point.acc, at: point.ts, label: point.label };
+        other = { lat: point.lat, lng: point.lng, acc: point.acc, at: point.ts, label: point.label,
+          speed: point.spd, heading: point.hdg, battery: point.battery, seq: point.seq };
+        recordOtherPoint(point);
         if (!otherMarker) {
           otherMarker = L.marker([point.lat, point.lng]).addTo(map);
           otherCircle = L.circle([point.lat, point.lng], { radius: point.acc, color: '#1f6feb' }).addTo(map);
@@ -1394,7 +1604,8 @@ if (typeof document !== 'undefined') (function () {
         }
         otherMarker.bindPopup('<b>' + esc(point.label) + '</b><br>' + point.lat.toFixed(6) + ', ' +
           point.lng.toFixed(6) + '<br>±' + esc(String(point.acc)) + ' m · ' + esc(point.precision));
-        map.setView([point.lat, point.lng], Math.max(map.getZoom(), 16));
+        if ($('followOtherToggle').checked)
+          map.setView([point.lat, point.lng], Math.max(map.getZoom(), 16));
         doubleBeep();
         var staleSec = Math.round((Date.now() - wire.receivedAt) / 1000);
         var fixAgeSec = Math.round((Date.now() - point.ts) / 1000);
@@ -1405,6 +1616,9 @@ if (typeof document !== 'undefined') (function () {
           (fixAgeSec > 300 ? '<span class="warn">⚠ Stale fix (' + Math.round(fixAgeSec / 60) + ' min old)</span> · ' : '') +
           'Updated ' + staleSec + 's ago · expires ' +
           new Date(wire.expiresAt).toLocaleTimeString() +
+          (point.spd != null ? '<br>Speed <b>' + (point.spd * 2.23694).toFixed(1) + ' mph</b>' : '') +
+          (point.hdg != null ? ' · heading ' + compass(point.hdg) + ' (' + Math.round(point.hdg) + '°)' : '') +
+          (point.battery != null ? ' · 🔋 ' + Math.round(point.battery) + '%' : '') +
           (me ? '<br>' + fmtDist(haversineM(me.lat, me.lng, point.lat, point.lng)) + ' ' +
             compass(bearingDeg(me.lat, me.lng, point.lat, point.lng)) + ' of you' : '');
       } catch (e) {
@@ -1421,7 +1635,7 @@ if (typeof document !== 'undefined') (function () {
       }
     };
     poll();
-    relayWatch.timer = setInterval(poll, 15000);
+    relayWatch.timer = setInterval(poll, 5000);
   }
   function stopWatch() {
     if (relayWatch && relayWatch.timer) clearInterval(relayWatch.timer);
@@ -1430,7 +1644,8 @@ if (typeof document !== 'undefined') (function () {
   }
   $('relayUnwatchBtn').addEventListener('click', function () {
     stopWatch();
-    $('liveStatus').textContent = 'Stopped watching.';
+    $('liveStatus').textContent = 'Stopped watching. Their trail is kept below for export until you clear it.';
+    updateOtherTrackStatus();
   });
   $('relayWatchBtn').addEventListener('click', async function () {
     if (/#join=v2\./.test(location.hash || '') && !$('joinCode').value.trim()) return; // join-link handler below
