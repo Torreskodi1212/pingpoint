@@ -7,6 +7,9 @@
 # Termux — the Cloudflare token never enters CI.
 name: Build APK
 
+permissions:
+  contents: write  # publish pingpoint.apk to the latest release
+
 on:
   push:
     branches: [main]
