@@ -39,5 +39,23 @@ fun main() {
     val dr = GeoMath.deadReckon(34.7304, -86.5861, 10.0, 0.0, 60.0, 8.0)!!
     check(dr.first > 34.735 && dr.third > 100, "dead reckon $dr")
     check(GeoMath.deadReckon(34.7304, -86.5861, 0.0, 0.0, 60.0) == null, "no speed no DR")
+    // watched-phone trail: distance, speed, ETA, duplicate + jump filtering
+    val watched = mutableListOf<GeoMath.Fix>()
+    check(GeoMath.appendTrackPoint(watched,
+        GeoMath.Fix(34.7304, -86.5861, 5.0, 1000, seq = 1)), "append 1")
+    check(GeoMath.appendTrackPoint(watched,
+        GeoMath.Fix(34.7314, -86.5861, 5.0, 11000, speed = 11f, seq = 2)), "append 2")
+    check(!GeoMath.appendTrackPoint(watched,
+        GeoMath.Fix(34.7314, -86.5861, 5.0, 12000, seq = 2)), "duplicate seq rejected")
+    check(GeoMath.appendTrackPoint(watched,
+        GeoMath.Fix(34.7324, -86.5861, 5.0, 21000, speed = 11f, seq = 3)), "append 3")
+    val ws = GeoMath.trackStats(watched, 34.7344, -86.5861)
+    check(ws.distanceM in 210.0..235.0, "watched distance ${ws.distanceM}")
+    check(ws.moving && (ws.currentSpeedMps ?: 0.0) > 10, "watched moving $ws")
+    check((ws.etaSec ?: 0.0) in 15.0..25.0, "watched eta ${ws.etaSec}")
+    check(GeoMath.appendTrackPoint(watched,
+        GeoMath.Fix(35.7324, -86.5861, 5.0, 31000, seq = 4)), "append jump")
+    check(GeoMath.trackStats(watched).excludedJumps == 1, "jump excluded")
+    check(GeoMath.fmtDuration(125.0) == "2 min", "duration")
     println("ALL KOTLIN TESTS PASS | trilat err %.3f m | kalman %.1f | UTM %s".format(err, k.x, GeoMath.toUTM(34.7304, -86.5861)))
 }
