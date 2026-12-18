@@ -21,7 +21,23 @@ const m = require('/tmp/pingpoint-page.js'); const assert = require('assert');
 assert(m.trilaterate([{lat:34.7314,lng:-86.5871,dist:140},{lat:34.7294,lng:-86.5851,dist:140},{lat:34.7312,lng:-86.5848,dist:170}]));
 assert.strictEqual(m.fixGrade(5,1,12).grade, 'A');
 assert.strictEqual(m.ppNormalizeCode('0123-4567-89ar'), '0123-4567-89AR');
-console.log('page math+crypto ok');
+const watched = [];
+assert.strictEqual(m.appendTrackPoint(watched,
+  {lat:34.7304,lng:-86.5861,acc:5,at:1000,seq:1}), true);
+assert.strictEqual(m.appendTrackPoint(watched,
+  {lat:34.7314,lng:-86.5861,acc:5,at:11000,speed:11,seq:2}), true);
+assert.strictEqual(m.appendTrackPoint(watched,
+  {lat:34.7314,lng:-86.5861,acc:5,at:12000,seq:2}), false);
+assert.strictEqual(m.appendTrackPoint(watched,
+  {lat:34.7324,lng:-86.5861,acc:5,at:21000,speed:11,seq:3}), true);
+const ws = m.trackStats(watched, {lat:34.7344,lng:-86.5861});
+assert(ws.distanceM > 210 && ws.distanceM < 235, 'watched distance ' + ws.distanceM);
+assert(ws.moving && ws.currentSpeedMps > 10, 'watched moving');
+assert(ws.etaSec > 15 && ws.etaSec < 25, 'watched eta ' + ws.etaSec);
+m.appendTrackPoint(watched, {lat:35.7324,lng:-86.5861,acc:5,at:31000,seq:4});
+assert.strictEqual(m.trackStats(watched).excludedJumps, 1);
+assert.strictEqual(m.fmtDuration(125), '2 min');
+console.log('page math+crypto+track-a-phone ok');
 JS
 echo "== Kotlin GeoMath + RelayCrypto vectors =="
 export JAVA_HOME="${JAVA_HOME:-$HOME/workspace/tools/jdk-17.0.21+9}"

@@ -1,5 +1,19 @@
 # PingPoint changelog
 
+## 2.1.0 — 2026-12-18 (Track a phone)
+- Consent-based other-phone tracking is now the centre of section 4 / the
+  native relay card: follow their pin, orange trail on map + radar, distance
+  travelled, speed/heading/battery, distance from you, closing speed and ETA.
+- Movement + arrival alerts (web beep/buzz/voice/browser notification;
+  native beep/buzz/toast) with a configurable arrival radius.
+- Their trail is kept only on the watching phone/tab, filters stationary
+  jitter and impossible GPS jumps, and exports as GPX (web + native) or CSV
+  (web). Clear-trail controls included.
+- Sharing cadence tightened from 15 s to a fixed 10 s; watching polls every
+  5 s with ETag/304. Battery % is included inside the encryption.
+- Still no silent or number-only tracking: the other phone's owner must tap
+  share and send the link/code; sharing stays visible and Stop + erase works.
+
 ## 2.0.1 — 2026-12-18
 - In-app Instructions (native: bordered toggle card at top, open on first run;
   web: instructions card) covering quick start, guide, encrypted share/watch,

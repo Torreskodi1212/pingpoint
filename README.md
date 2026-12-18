@@ -16,10 +16,13 @@ The app has full built-in instructions (📖 button at the top, open on first ru
 
 ## Pieces
 - `web/pingpoint.html` — web app: command center, ping, guide, share/request,
-  encrypted relay, Kalman tracking + GPX, trilateration lab, geofence, SOS.
-- `native/` — Android app (Kotlin, zero dependencies): radar, GNSS sky plot,
-  cell/Wi-Fi/BLE panels, beacon mode, place fingerprints, background
-  encrypted sharing with visible notification.
+  Track-a-phone encrypted relay (follow their pin, trail, speed, ETA,
+  movement/arrival alerts, GPX/CSV), Kalman tracking, trilateration,
+  geofence, SOS.
+- `native/` — Android app (Kotlin, zero dependencies): radar with their
+  orange trail, GNSS sky plot, cell/Wi-Fi/BLE panels, beacon mode, place
+  fingerprints, background encrypted sharing with visible notification,
+  watched-phone stats/alerts/GPX.
 - `relay/` — end-to-end encrypted Cloudflare Worker relay + Termux deploy
   script. Server stores one fixed-size ciphertext per room; it cannot read
   location, label, or number. Deploy: `bash relay/deploy-relay.sh`.
